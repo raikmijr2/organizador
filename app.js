@@ -81,7 +81,8 @@ function defaultState() {
   return {
     version: 1,
     freezes: DEFAULT_FREEZES.map((name) => ({ id: uid(), name })),
-    matrix: {}, // "desdeId>haciaId" -> 0..3 ; "id>id" = nivel del propio freeze
+    matrix: {}, // lado bueno: "desdeId>haciaId" -> 0..3 ; "id>id" = nivel del propio freeze
+    matrixBad: {}, // lo mismo para el lado malo
     combos: [],
     sessions: [],
     ui: { tab: 'freezes', genLen: 3, hideInstall: false },
@@ -268,7 +269,10 @@ $('#addBtn').addEventListener('click', () => {
    ============================================================ */
 let lastCombo = null; // último combo generado (lista de ids de freeze)
 
-const lvl = (a, b) => S.matrix[`${a}>${b}`] || 0;
+const SIDES = { good: { name: 'Lado bueno', key: 'matrix' }, bad: { name: 'Lado malo', key: 'matrixBad' } };
+const curSide = () => (S.ui.side === 'bad' ? 'bad' : 'good');
+const sideMatrix = (side = curSide()) => S[SIDES[side].key] || (S[SIDES[side].key] = {});
+const lvl = (a, b, side) => sideMatrix(side)[`${a}>${b}`] || 0;
 const fzName = (id) => (S.freezes.find((f) => f.id === id) || {}).name || '?';
 
 /* ---------- tabla de freezes ---------- */
@@ -277,7 +281,9 @@ function freezesHTML() {
   if (!F.length) {
     return `<div class="empty"><b>Sin freezes</b>Añade los freezes que entrenas para montar la tabla.<br><button class="btn" data-act="edit-freezes">Añadir freezes</button></div>`;
   }
-  let html = `<p class="hint">Fila = desde qué freeze sales · columna = a cuál llegas. Toca una casilla para cambiar el nivel. La diagonal (círculos) es el freeze solo.</p>`;
+  const side = curSide();
+  let html = `<div class="seg">${Object.entries(SIDES).map(([k, v]) => `<button data-act="side" data-v="${k}" class="${side === k ? 'on' : ''}">${v.name}</button>`).join('')}</div>`;
+  html += `<p class="hint">Fila = desde qué freeze sales · columna = a cuál llegas. Toca una casilla para cambiar el nivel. La diagonal (círculos) es el freeze solo.</p>`;
   html += `<div class="matrix-wrap"><table class="matrix"><thead><tr><th></th>${F.map((f) => `<th scope="col"><span>${esc(f.name)}</span></th>`).join('')}</tr></thead><tbody>`;
   for (const a of F) {
     html += `<tr><th scope="row">${esc(a.name)}</th>`;
@@ -305,7 +311,7 @@ function freezesHTML() {
     <div class="stat"><small>Dominio</small><b>${total ? Math.round((clean / total) * 100) : 0}%</b></div>
   </div>`;
 
-  html += `<div class="card"><h3>Combo para entrenar</h3>
+  html += `<div class="card"><h3>Combo para entrenar${side === 'bad' ? ' · lado malo' : ''}</h3>
     <p class="muted">Encadena transiciones que ya tienes marcadas y da prioridad a las que estás aprendiendo.</p>
     <div class="gen-row">
       <select id="genLen" aria-label="Número de freezes">${[2, 3, 4, 5].map((n) => `<option value="${n}" ${S.ui.genLen === n ? 'selected' : ''}>${n} freezes</option>`).join('')}</select>
@@ -320,8 +326,9 @@ function freezesHTML() {
 }
 function cycleCell(a, b) {
   const k = `${a}>${b}`;
-  S.matrix[k] = ((S.matrix[k] || 0) + 1) % LEVELS.length;
-  if (!S.matrix[k]) delete S.matrix[k];
+  const m = sideMatrix();
+  m[k] = ((m[k] || 0) + 1) % LEVELS.length;
+  if (!m[k]) delete m[k];
   save();
   render();
 }
@@ -395,9 +402,12 @@ function openFreezeEditor() {
         if (pending) draft.push({ id: uid(), name: pending });
         draft = draft.map((f) => ({ ...f, name: f.name.trim() })).filter((f) => f.name);
         const ids = new Set(draft.map((f) => f.id));
-        for (const k of Object.keys(S.matrix)) {
-          const [x, y] = k.split('>');
-          if (!ids.has(x) || !ids.has(y)) delete S.matrix[k];
+        for (const side of Object.keys(SIDES)) {
+          const m = sideMatrix(side);
+          for (const k of Object.keys(m)) {
+            const [x, y] = k.split('>');
+            if (!ids.has(x) || !ids.has(y)) delete m[k];
+          }
         }
         S.freezes = draft;
         if (lastCombo && lastCombo.some((id) => !ids.has(id))) lastCombo = null;
@@ -425,7 +435,7 @@ function combosHTML() {
       <button class="badge s${c.level || 0}" data-act="combo-level">${LEVELS[c.level || 0].name}</button>
     </div>`).join('')}</div>`;
 }
-function openComboForm(combo, presetSteps) {
+function openComboForm(combo, presetSteps, presetName = '') {
   const isNew = !combo;
   const steps = combo ? [...combo.steps] : [...(presetSteps || [])];
   const drawSteps = () => {
@@ -441,7 +451,7 @@ function openComboForm(combo, presetSteps) {
   };
   openSheet(`${sheetHead(isNew ? 'Nuevo combo' : 'Editar combo', 'Guardar', 'comboForm')}
     <form id="comboForm" class="form" novalidate>
-      <label class="field"><span>Nombre (opcional)</span><input name="name" value="${esc(combo ? combo.name : '')}" placeholder="Salida de ronda"></label>
+      <label class="field"><span>Nombre (opcional)</span><input name="name" value="${esc(combo ? combo.name : presetName)}" placeholder="Salida de ronda"></label>
       <div class="field"><span>Pasos</span><div id="stepsBox" class="steps-box"></div></div>
       <div class="field"><span>Añadir freeze</span><div class="chips wrap">${S.freezes.map((f) => `<button type="button" class="chip" data-act="add-step" data-v="${esc(f.name)}">${esc(f.name)}</button>`).join('')}</div></div>
       <div class="field"><span>Otro paso</span><div class="quick" style="margin:0"><input id="customStep" placeholder="6 step, CC, windmill…" enterkeyhint="done"><button type="button" data-act="add-custom" aria-label="Añadir paso">${ICON.plus}</button></div></div>
@@ -510,17 +520,20 @@ function sessionsHTML() {
   return html + sec('Próximos', upcoming) + sec('¿Lo hiciste?', missed, 'late') + sec('Hechos', done);
 }
 function suggestPlan() {
-  const tr = [];
-  for (const a of S.freezes) for (const b of S.freezes) {
-    if (a.id === b.id) continue;
-    const s = lvl(a.id, b.id);
-    if (s === 1 || s === 2) tr.push(`${a.name} → ${b.name}`);
+  const tr = [], weak = [];
+  for (const side of Object.keys(SIDES)) {
+    const tag = side === 'bad' ? ' (lado malo)' : '';
+    for (const a of S.freezes) for (const b of S.freezes) {
+      const s = lvl(a.id, b.id, side);
+      if (s !== 1 && s !== 2) continue;
+      if (a.id === b.id) weak.push(a.name + tag);
+      else tr.push(`${a.name} → ${b.name}${tag}`);
+    }
   }
   const lines = ['Calentamiento: 10 min'];
   const pickTr = shuffle(tr).slice(0, 4);
   if (pickTr.length) lines.push('Transiciones: ' + pickTr.join(', '));
-  const weak = S.freezes.filter((f) => { const s = lvl(f.id, f.id); return s === 1 || s === 2; }).map((f) => f.name).slice(0, 3);
-  if (weak.length) lines.push('Aguantar: ' + weak.join(', '));
+  if (weak.length) lines.push('Aguantar: ' + shuffle(weak).slice(0, 3).join(', '));
   const cs = S.combos.filter((c) => (c.level || 0) < 3).slice(0, 3).map((c) => c.name || c.steps.join(' → '));
   if (cs.length) lines.push('Combos: ' + cs.join(' | '));
   if (lines.length === 1) lines.push('Marca transiciones en la tabla de freezes para que te sugiera más.');
@@ -662,7 +675,8 @@ view.addEventListener('click', (e) => {
       render();
       break;
     }
-    case 'save-gen': if (lastCombo) openComboForm(null, lastCombo.map(fzName)); break;
+    case 'save-gen': if (lastCombo) openComboForm(null, lastCombo.map(fzName), curSide() === 'bad' ? 'Lado malo' : ''); break;
+    case 'side': S.ui.side = el.dataset.v; lastCombo = null; save(); render(); break;
     case 'edit-freezes': openFreezeEditor(); break;
     case 'new-combo': openComboForm(); break;
     case 'edit-combo': openComboForm(S.combos.find((c) => c.id === id)); break;

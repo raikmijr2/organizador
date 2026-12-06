@@ -2,7 +2,7 @@
 
 App web para el móvil (PWA) para entrenar breaking.
 
-- **Freezes:** tabla de transiciones entre freezes con su nivel y generador de combos.
+- **Freezes:** tabla de transiciones entre freezes con su nivel, una para el lado bueno y otra para el lado malo, y generador de combos.
 - **Combos:** las cadenas que entrenas para tus rondas, con su nivel.
 - **Entrenos:** planifica entrenos con un plan sugerido según tu tabla y apunta cómo fueron.
 - **Calendario de Apple:** los entrenos se pueden añadir al Calendario del iPhone (archivo .ics).
