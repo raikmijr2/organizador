@@ -48,6 +48,7 @@ const ICON = {
   cal: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
   up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
   trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13"/></svg>',
+  video: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="6.5" width="12.5" height="11" rx="2.5"/><path d="M15.5 10.5l5-3v9l-5-3z"/></svg>',
   shuffle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h3.5c4.5 0 6.5 10 11 10H21M3 17h3.5c1.6 0 2.8-1.3 3.9-3M14 9.5C15 8 16.2 7 17.5 7H21M18.5 4L21 7l-2.5 3M18.5 14l2.5 3-2.5 3"/></svg>',
 };
 
@@ -120,6 +121,36 @@ function save() {
   catch (e) { toast('No se pudo guardar en el dispositivo'); }
 }
 
+/* ---------- vídeos de las variantes (IndexedDB: no caben en localStorage) ---------- */
+const MAX_VIDEO_MB = 300;
+let mediaDB = null;
+function openMedia() {
+  if (mediaDB) return mediaDB;
+  mediaDB = new Promise((resolve, reject) => {
+    const req = indexedDB.open('organizador-media', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('videos');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => { mediaDB = null; reject(req.error); };
+  });
+  return mediaDB;
+}
+async function media(mode, fn) {
+  const db = await openMedia();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('videos', mode);
+    const req = fn(tx.objectStore('videos'));
+    tx.oncomplete = () => resolve(req && req.result);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+const videoPut = (id, blob) => media('readwrite', (st) => st.put(blob, id));
+const videoGet = (id) => media('readonly', (st) => st.get(id));
+const videoDel = (id) => media('readwrite', (st) => st.delete(id)).catch(() => {});
+const videoClear = () => media('readwrite', (st) => st.clear()).catch(() => {});
+let videoUrls = [];
+function releaseVideos() { videoUrls.forEach((u) => URL.revokeObjectURL(u)); videoUrls = []; }
+
 /* ---------- toast ---------- */
 let toastTimer;
 function toast(msg) {
@@ -140,6 +171,8 @@ function openSheet(html, handlers = {}) {
   panel.onclick = handlers.click || null;
   panel.onsubmit = handlers.submit || null;
   panel.onkeydown = handlers.keydown || null;
+  panel.onchange = handlers.change || null;
+  releaseVideos();
   panel.oninput = (e) => { const err = $('.error', panel); if (err) err.hidden = true; handlers.input && handlers.input(e); };
   panel.scrollTop = 0;
   sheet.hidden = false;
@@ -148,7 +181,7 @@ function openSheet(html, handlers = {}) {
 }
 function closeSheet() {
   sheet.classList.remove('open');
-  sheetTimer = setTimeout(() => { sheet.hidden = true; panel.innerHTML = ''; }, 250);
+  sheetTimer = setTimeout(() => { sheet.hidden = true; panel.innerHTML = ''; releaseVideos(); }, 250);
 }
 sheet.addEventListener('click', (e) => {
   if (e.target.classList.contains('sheet-backdrop') || e.target.closest('[data-close]')) closeSheet();
@@ -479,6 +512,8 @@ function footworkHTML() {
     const clean = f.variants.filter((v) => v.level === 3).length;
     const meta = [`<span>${f.variants.length} ${f.variants.length === 1 ? 'variante' : 'variantes'}</span>`];
     if (f.variants.length) meta.push(`<span>${clean} limpias</span>`);
+    const vids = f.variants.filter((v) => v.video).length;
+    if (vids) meta.push(`<span>${ICON.video.replace('<svg', '<svg class="ico"')} ${vids}</span>`);
     return `<div class="row" data-id="${f.id}">
       <div class="row-main" data-act="open-fw"><div class="row-title">${esc(f.name)}</div><div class="row-meta">${meta.join('')}</div></div>
       <button class="badge s${f.level || 0}" data-act="fw-level" aria-label="Nivel de ${esc(f.name)}">${LEVELS[f.level || 0].name}</button>
@@ -508,45 +543,106 @@ function openNewFootwork() {
 function openFootwork(id) {
   const f = fwById(id);
   if (!f) return;
-  const rows = () => (f.variants.length ? f.variants.map((v) => `<div class="row" data-vid="${v.id}">
-      <div class="row-main"><div class="row-title">${esc(v.name)}</div></div>
-      <button type="button" class="badge s${v.level || 0}" data-act="v-level">${LEVELS[v.level || 0].name}</button>
-      <button type="button" class="icon-del" data-act="v-del" aria-label="Borrar variante">${ICON.trash}</button>
-    </div>`).join('') : '<p class="hint" style="padding:12px 14px;margin:0">Todavía no hay variantes. Escribe una o pide una idea.</p>');
-  const redraw = () => { $('#varList', panel).innerHTML = rows(); save(); render(); };
+  let openVid = null; // variante desplegada
+  let pickFor = null; // variante a la que se le está poniendo vídeo
+  const rows = () => (f.variants.length ? f.variants.map((v) => {
+    const open = openVid === v.id;
+    return `<div class="variant ${open ? 'open' : ''}" data-vid="${v.id}">
+      <div class="row">
+        <div class="row-main" data-act="v-open"><div class="row-title">${esc(v.name)}</div>
+          <div class="row-meta">${v.video ? `<span class="has-video">${ICON.video.replace('<svg', '<svg class="ico"')} Vídeo</span>` : '<span>Sin vídeo</span>'}</div></div>
+        <button type="button" class="badge s${v.level || 0}" data-act="v-level">${LEVELS[v.level || 0].name}</button>
+        <button type="button" class="icon-del" data-act="v-del" aria-label="Borrar variante">${ICON.trash}</button>
+      </div>
+      ${open ? `<div class="variant-body">
+        ${v.video ? `<video class="vid" controls playsinline preload="metadata" data-src="${v.id}"></video>` : ''}
+        <div class="grid2">
+          <button type="button" class="btn" data-act="v-video">${ICON.video} ${v.video ? 'Cambiar vídeo' : 'Añadir vídeo'}</button>
+          ${v.video ? '<button type="button" class="btn danger" data-act="v-video-del">Quitar vídeo</button>' : ''}
+        </div>
+      </div>` : ''}
+    </div>`;
+  }).join('') : '<p class="hint" style="padding:12px 14px;margin:0">Todavía no hay variantes. Escribe una o pide una idea.</p>');
+  const loadVideos = () => {
+    releaseVideos();
+    panel.querySelectorAll('video[data-src]').forEach(async (el) => {
+      try {
+        const blob = await videoGet(el.dataset.src);
+        if (!blob) { el.replaceWith(Object.assign(document.createElement('p'), { className: 'hint', textContent: 'No se encuentra el vídeo en este dispositivo.' })); return; }
+        const url = URL.createObjectURL(blob);
+        videoUrls.push(url);
+        el.src = url;
+      } catch (err) { toast('No se pudo cargar el vídeo'); }
+    });
+  };
+  const redraw = () => { $('#varList', panel).innerHTML = rows(); loadVideos(); save(); render(); };
   const addVariant = () => {
     const inp = $('#varNew', panel);
     const name = inp.value.trim();
     if (!name) { formError('Escribe la variante o pide una idea.'); inp.focus(); return; }
-    f.variants.push({ id: uid(), name, level: 1, createdAt: Date.now() });
+    const v = { id: uid(), name, level: 1, createdAt: Date.now() };
+    f.variants.push(v);
+    openVid = v.id;
     inp.value = '';
     redraw();
     toast('Variante guardada');
   };
+  const removeVideo = async (v) => { await videoDel(v.id); delete v.video; };
   openSheet(`<div class="sheet-head"><span></span><h2>${esc(f.name)}</h2><button type="button" class="link strong" data-close>Listo</button></div>
     <label class="field"><span>Nombre de la base</span><input id="fwName" value="${esc(f.name)}"></label>
     <div class="field"><span>Variantes</span><div class="list" id="varList">${rows()}</div></div>
     <div class="quick"><input id="varNew" placeholder="Nueva variante" enterkeyhint="done" aria-label="Nueva variante"><button type="button" data-act="v-add" aria-label="Añadir variante">${ICON.plus}</button></div>
     <button type="button" class="btn block" data-act="v-idea">${ICON.shuffle} Sugerir una idea para ${esc(f.name)}</button>
+    <p class="hint">Toca una variante para ver o grabar su vídeo.</p>
+    <input type="file" accept="video/*" id="vidFile" class="visually-hidden" tabindex="-1" aria-hidden="true">
     <p class="error" hidden></p>
     <div class="actions"><button type="button" class="btn danger" data-act="fw-del">${ICON.trash} Eliminar base</button></div>`, {
-    click(e) {
+    async click(e) {
       const a = e.target.closest('[data-act]');
       if (!a) return;
       const act = a.dataset.act;
       const vid = a.closest('[data-vid]') ? a.closest('[data-vid]').dataset.vid : null;
+      const v = vid ? f.variants.find((x) => x.id === vid) : null;
       if (act === 'v-add') addVariant();
       if (act === 'v-idea') {
         const idea = generateIdea(f.id, S.ui.ideaN || 2);
         if (idea) { const inp = $('#varNew', panel); inp.value = ideaText(idea); inp.focus(); }
       }
-      if (act === 'v-level') { const v = f.variants.find((x) => x.id === vid); if (v) { v.level = ((v.level || 0) + 1) % LEVELS.length; redraw(); } }
-      if (act === 'v-del') { f.variants = f.variants.filter((x) => x.id !== vid); redraw(); }
-      if (act === 'fw-del' && confirm(`¿Eliminar ${f.name} y sus ${f.variants.length} variantes?`)) {
+      if (act === 'v-open') { openVid = openVid === vid ? null : vid; redraw(); }
+      if (act === 'v-level' && v) { v.level = ((v.level || 0) + 1) % LEVELS.length; redraw(); }
+      if (act === 'v-video' && v) { pickFor = v.id; $('#vidFile', panel).click(); }
+      if (act === 'v-video-del' && v && confirm('¿Quitar el vídeo de esta variante?')) { await removeVideo(v); redraw(); toast('Vídeo quitado'); }
+      if (act === 'v-del' && v && (!v.video || confirm('Esta variante tiene vídeo. ¿Borrarla con su vídeo?'))) {
+        if (v.video) await removeVideo(v);
+        f.variants = f.variants.filter((x) => x.id !== vid);
+        if (openVid === vid) openVid = null;
+        redraw();
+      }
+      if (act === 'fw-del' && confirm(`¿Eliminar ${f.name} y sus ${f.variants.length} variantes${f.variants.some((x) => x.video) ? ' con sus vídeos' : ''}?`)) {
+        for (const x of f.variants) if (x.video) await videoDel(x.id);
         S.footworks = S.footworks.filter((x) => x.id !== f.id);
         if (lastIdea && lastIdea.baseId === f.id) lastIdea = null;
         if (S.ui.ideaBase === f.id) S.ui.ideaBase = '';
         save(); closeSheet(); render(); toast('Base eliminada');
+      }
+    },
+    async change(e) {
+      if (e.target.id !== 'vidFile') return;
+      const file = e.target.files[0];
+      e.target.value = '';
+      const v = f.variants.find((x) => x.id === pickFor);
+      if (!file || !v) return;
+      if (file.type && !file.type.startsWith('video/')) { toast('Ese archivo no es un vídeo'); return; }
+      if (file.size > MAX_VIDEO_MB * 1024 * 1024) { toast(`El vídeo pasa de ${MAX_VIDEO_MB} MB. Recórtalo un poco.`); return; }
+      toast('Guardando vídeo…');
+      try {
+        await videoPut(v.id, file);
+        v.video = { type: file.type || 'video/mp4', size: file.size, at: Date.now() };
+        openVid = v.id;
+        redraw();
+        toast('Vídeo guardado');
+      } catch (err) {
+        toast('No hay espacio para guardar el vídeo');
       }
     },
     keydown(e) {
@@ -762,7 +858,7 @@ function settingsHTML() {
       <p class="hint" style="margin:8px 0 0">${isStandalone ? 'Ya la estás usando instalada.' : 'Instalada funciona sin conexión y como una app normal.'}</p>
     </div>
     <div class="card"><h3>Copia de seguridad</h3>
-      <p class="muted">Tus datos se guardan solo en este dispositivo. Haz una copia de vez en cuando.</p>
+      <p class="muted">Tus datos se guardan solo en este dispositivo. Haz una copia de vez en cuando. Los vídeos de las variantes no van en la copia.</p>
       <button class="btn block" data-act="backup">Exportar copia</button>
       <label class="btn block" style="margin-top:8px">Importar copia<input type="file" accept="application/json,.json" id="importFile" class="visually-hidden"></label>
     </div>
@@ -867,8 +963,9 @@ view.addEventListener('click', (e) => {
     }
     case 'backup': exportBackup(); break;
     case 'reset':
-      if (confirm('Se borrarán todos tus footworks, freezes, combos y entrenos de este dispositivo. No se puede deshacer. ¿Seguro?')) {
+      if (confirm('Se borrarán todos tus footworks (con sus vídeos), freezes, combos y entrenos de este dispositivo. No se puede deshacer. ¿Seguro?')) {
         localStorage.removeItem(STORE_KEY);
+        videoClear();
         S = defaultState();
         lastCombo = null;
         save(); render(); toast('Datos borrados');
