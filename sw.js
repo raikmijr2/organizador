@@ -1,6 +1,6 @@
 // Service worker: la app funciona sin conexión.
 // Primero intenta la red (para tener siempre la última versión) y si no hay, usa la copia guardada.
-const CACHE = 'organizador-v1';
+const CACHE = 'organizador-v2';
 const ASSETS = [
   './',
   './index.html',

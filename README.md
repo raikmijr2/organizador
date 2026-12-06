@@ -1,10 +1,11 @@
-# Organizador
+# Breaking
 
-App web para el móvil (PWA) para organizar tareas y entrenos de breaking.
+App web para el móvil (PWA) para entrenar breaking.
 
-- **Tareas:** categorías, prioridad, fecha, hora, duración y aviso.
-- **Breaking:** tabla de transiciones entre freezes, generador de combos, combos guardados y entrenos con plan sugerido.
-- **Calendario de Apple:** lo que tiene fecha se puede añadir al Calendario del iPhone (archivo .ics).
+- **Freezes:** tabla de transiciones entre freezes con su nivel y generador de combos.
+- **Combos:** las cadenas que entrenas para tus rondas, con su nivel.
+- **Entrenos:** planifica entrenos con un plan sugerido según tu tabla y apunta cómo fueron.
+- **Calendario de Apple:** los entrenos se pueden añadir al Calendario del iPhone (archivo .ics).
 - Funciona sin conexión. Los datos se guardan en el propio dispositivo; en Ajustes hay copia de seguridad.
 
 ## Instalar en el iPhone

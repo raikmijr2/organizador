@@ -1,7 +1,7 @@
 {
-  "name": "Organizador",
-  "short_name": "Organizador",
-  "description": "Tareas y entrenos de breaking, con el Calendario de Apple.",
+  "name": "Breaking",
+  "short_name": "Breaking",
+  "description": "Freezes, combos y entrenos de breaking, con el Calendario de Apple.",
   "lang": "es",
   "start_url": "./",
   "scope": "./",

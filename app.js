@@ -1,20 +1,12 @@
 'use strict';
 
 /* ============================================================
-   Organizador: tareas + breaking, con exportación al Calendario de Apple.
+   Breaking: freezes, combos y entrenos, con exportación al Calendario de Apple.
    Todo se guarda en este dispositivo (localStorage).
    ============================================================ */
 
 const STORE_KEY = 'organizador.v1';
 const DEFAULT_FREEZES = ['Baby', 'Estirado', 'Hombro', 'Cabeza', 'Chair', 'Codo', 'Pino'];
-
-const CATEGORIES = [
-  { id: 'personal', name: 'Personal', color: '#5e5ce6' },
-  { id: 'estudios', name: 'Estudios', color: '#0a84ff' },
-  { id: 'trabajo', name: 'Trabajo', color: '#ff9f0a' },
-  { id: 'casa', name: 'Casa', color: '#30b0c7' },
-  { id: 'breaking', name: 'Breaking', color: '#ff375f' },
-];
 
 // Niveles para casillas de la tabla y combos
 const LEVELS = [
@@ -36,6 +28,9 @@ const ALERTS = [
 ];
 const DURATIONS = [15, 30, 45, 60, 90, 120, 150, 180];
 
+const TITLES = { freezes: 'Freezes', combos: 'Combos', entrenos: 'Entrenos', ajustes: 'Ajustes' };
+const ADD_LABELS = { freezes: 'Editar freezes', combos: 'Nuevo combo', entrenos: 'Nuevo entreno' };
+
 const ICON = {
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
@@ -50,7 +45,6 @@ const $ = (sel, el = document) => el.querySelector(sel);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = (n) => String(n).padStart(2, '0');
-const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const ymd = (dt) => `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
 const todayStr = () => ymd(new Date());
 function addDays(str, n) {
@@ -74,7 +68,6 @@ function durLabel(m) {
   const h = Math.floor(m / 60), r = m % 60;
   return r ? `${h} h ${r} min` : `${h} h`;
 }
-const catOf = (id) => CATEGORIES.find((c) => c.id === id) || CATEGORIES[0];
 function shuffle(arr) {
   const a = [...arr];
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
@@ -87,12 +80,11 @@ const isStandalone = window.navigator.standalone === true || window.matchMedia('
 function defaultState() {
   return {
     version: 1,
-    tasks: [],
     freezes: DEFAULT_FREEZES.map((name) => ({ id: uid(), name })),
     matrix: {}, // "desdeId>haciaId" -> 0..3 ; "id>id" = nivel del propio freeze
     combos: [],
     sessions: [],
-    ui: { tab: 'tareas', taskFilter: 'pendientes', cat: 'all', bTab: 'freezes', genLen: 3, hideInstall: false },
+    ui: { tab: 'freezes', genLen: 3, hideInstall: false },
   };
 }
 function load() {
@@ -101,7 +93,10 @@ function load() {
     const raw = localStorage.getItem(STORE_KEY);
     if (raw) {
       const s = JSON.parse(raw);
-      return { ...base, ...s, ui: { ...base.ui, ...(s.ui || {}) } };
+      const ui = { ...base.ui, ...(s.ui || {}) };
+      // Antes había pestañas Tareas y Breaking: se abre en la sección de breaking que tenías
+      if (!TITLES[ui.tab]) ui.tab = TITLES[ui.bTab] ? ui.bTab : 'freezes';
+      return { ...base, ...s, ui };
     }
   } catch (e) { /* datos corruptos: empezamos de cero */ }
   return base;
@@ -207,10 +202,9 @@ function vevent(ev) {
   return L.map(fold).join('\r\n');
 }
 function buildICS(events) {
-  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Organizador//ES', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Breaking//ES', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
     ...events.map(vevent), 'END:VCALENDAR'].join('\r\n') + '\r\n';
 }
-const taskEvent = (t) => ({ uid: 't-' + t.id, title: t.title, notes: t.notes, date: t.date, time: t.time, dur: t.dur, alert: t.alert });
 const sessionTitle = (s) => 'Entreno de breaking' + (s.focus && s.focus.length ? ' · ' + s.focus.join(', ') : '');
 const sessionEvent = (s) => ({ uid: 's-' + s.id, title: sessionTitle(s), notes: s.plan, date: s.date, time: s.time, dur: s.dur, alert: s.alert });
 
@@ -239,14 +233,21 @@ function addToCalendar(events, name) {
    NAVEGACIÓN
    ============================================================ */
 const view = $('#view');
-const TITLES = { tareas: 'Tareas', breaking: 'Breaking', ajustes: 'Ajustes' };
 function render() {
-  document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.tab === S.ui.tab));
-  $('#title').textContent = TITLES[S.ui.tab];
-  $('#addBtn').hidden = S.ui.tab === 'ajustes';
-  if (S.ui.tab === 'tareas') renderTasks();
-  else if (S.ui.tab === 'breaking') renderBreaking();
-  else renderSettings();
+  const tab = S.ui.tab;
+  document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  $('#title').textContent = TITLES[tab];
+  $('#addBtn').hidden = tab === 'ajustes';
+  $('#addBtn').setAttribute('aria-label', ADD_LABELS[tab] || 'Añadir');
+  let html = '';
+  if (tab !== 'ajustes' && isIOS && !isStandalone && !S.ui.hideInstall) {
+    html += `<div class="banner"><div><b>Instálala en tu iPhone:</b> toca Compartir y luego «Añadir a pantalla de inicio».</div><button data-act="hide-install">Vale</button></div>`;
+  }
+  if (tab === 'combos') html += combosHTML();
+  else if (tab === 'entrenos') html += sessionsHTML();
+  else if (tab === 'freezes') html += freezesHTML();
+  else html += settingsHTML();
+  view.innerHTML = html;
 }
 document.querySelector('.tabbar').addEventListener('click', (e) => {
   const b = e.target.closest('[data-tab]');
@@ -257,147 +258,10 @@ document.querySelector('.tabbar').addEventListener('click', (e) => {
   window.scrollTo(0, 0);
 });
 $('#addBtn').addEventListener('click', () => {
-  if (S.ui.tab === 'tareas') openTaskForm();
-  else if (S.ui.bTab === 'combos') openComboForm();
-  else if (S.ui.bTab === 'entrenos') openSessionForm();
+  if (S.ui.tab === 'combos') openComboForm();
+  else if (S.ui.tab === 'entrenos') openSessionForm();
   else openFreezeEditor();
 });
-
-/* ============================================================
-   TAREAS
-   ============================================================ */
-function sortTasks(a, b) {
-  const da = a.date || '9999', db = b.date || '9999';
-  if (da !== db) return da < db ? -1 : 1;
-  const ta = a.time || '99', tb = b.time || '99';
-  if (ta !== tb) return ta < tb ? -1 : 1;
-  const p = { alta: 0, media: 1, baja: 2 };
-  return (p[a.prio] ?? 1) - (p[b.prio] ?? 1) || a.createdAt - b.createdAt;
-}
-function taskRow(x) {
-  const c = catOf(x.cat);
-  const meta = [];
-  if (x.date) meta.push(`<span class="${!x.done && x.date < todayStr() ? 'late' : ''}">${fmtDate(x.date)}${x.time ? ' · ' + x.time : ''}</span>`);
-  meta.push(`<span><i class="dot" style="--c:${c.color}"></i>${c.name}</span>`);
-  if (x.prio === 'alta') meta.push('<span class="prio">Prioridad alta</span>');
-  if (x.calAt) meta.push(`<span title="En el Calendario">${ICON.cal}</span>`);
-  if (x.notes) meta.push('<span>Notas</span>');
-  return `<div class="row task ${x.done ? 'done' : ''} ${x.prio}" data-id="${x.id}">
-    <button class="check" data-act="toggle-task" aria-label="${x.done ? 'Marcar como pendiente' : 'Completar'}">${x.done ? ICON.check : ''}</button>
-    <div class="row-main" data-act="edit-task"><div class="row-title">${esc(x.title)}</div><div class="row-meta">${meta.join('')}</div></div>
-  </div>`;
-}
-function group(title, items, cls = '') {
-  if (!items.length) return '';
-  return `<section class="group"><h3 class="${cls}">${title}</h3><div class="list">${items.map(taskRow).join('')}</div></section>`;
-}
-function renderTasks() {
-  const { taskFilter: f, cat } = S.ui;
-  const t = todayStr();
-  const list = S.tasks.filter((x) => cat === 'all' || x.cat === cat);
-  const pending = list.filter((x) => !x.done).sort(sortTasks);
-  const done = list.filter((x) => x.done).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
-
-  let html = '';
-  if (isIOS && !isStandalone && !S.ui.hideInstall) {
-    html += `<div class="banner"><div><b>Instálala en tu iPhone:</b> toca Compartir y luego «Añadir a pantalla de inicio».</div><button data-act="hide-install">Vale</button></div>`;
-  }
-  html += `<form class="quick" id="quickAdd" autocomplete="off"><input id="quickInput" placeholder="Tarea rápida: gimnasio mañana" enterkeyhint="done" aria-label="Tarea rápida"><button type="submit" aria-label="Añadir tarea">${ICON.plus}</button></form>`;
-  html += `<div class="seg">${[['pendientes', 'Pendientes'], ['hoy', 'Hoy'], ['hechas', 'Hechas']].map(([k, l]) => `<button data-filter="${k}" class="${f === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
-  html += `<div class="chips">${[{ id: 'all', name: 'Todas', color: 'var(--accent)' }, ...CATEGORIES].map((c) => `<button class="chip ${cat === c.id ? 'on' : ''}" data-cat="${c.id}" style="--c:${c.color}">${c.name}</button>`).join('')}</div>`;
-
-  let body = '';
-  if (f === 'hechas') {
-    body = group('Hechas', done.slice(0, 100));
-  } else if (f === 'hoy') {
-    body = group('Atrasadas', pending.filter((x) => x.date && x.date < t), 'late') + group('Hoy', pending.filter((x) => x.date === t));
-  } else {
-    const in7 = addDays(t, 7);
-    body = group('Atrasadas', pending.filter((x) => x.date && x.date < t), 'late')
-      + group('Hoy', pending.filter((x) => x.date === t))
-      + group('Mañana', pending.filter((x) => x.date === addDays(t, 1)))
-      + group('Próximos 7 días', pending.filter((x) => x.date > addDays(t, 1) && x.date <= in7))
-      + group('Más adelante', pending.filter((x) => x.date > in7))
-      + group('Sin fecha', pending.filter((x) => !x.date));
-  }
-  if (!body) {
-    const msg = f === 'hechas' ? ['Nada completado todavía', 'Las tareas que completes aparecerán aquí.']
-      : f === 'hoy' ? ['Día libre', 'No tienes nada para hoy.']
-      : ['Empieza a organizarte', 'Añade tu primera tarea con el + o en la barra de arriba.'];
-    body = `<div class="empty"><b>${msg[0]}</b>${msg[1]}${f !== 'hechas' ? `<br><button class="btn" data-act="new-task">Nueva tarea</button>` : ''}</div>`;
-  }
-  view.innerHTML = html + body;
-}
-function parseQuick(text) {
-  let date = '';
-  const t = todayStr();
-  text = text.replace(/\s+hoy$/i, () => { date = t; return ''; })
-    .replace(/\s+ma(ñ|n)ana$/i, () => { date = addDays(t, 1); return ''; });
-  return { title: text.trim(), date };
-}
-function toggleTask(id) {
-  const x = S.tasks.find((y) => y.id === id);
-  if (!x) return;
-  x.done = !x.done;
-  x.doneAt = x.done ? Date.now() : null;
-  save();
-  render();
-  if (x.done) toast('¡Hecha!');
-}
-function openTaskForm(task) {
-  const isNew = !task;
-  const x = task ? { ...task } : {
-    title: '', notes: '', cat: S.ui.cat !== 'all' ? S.ui.cat : 'personal', prio: 'media',
-    date: S.ui.taskFilter === 'hoy' ? todayStr() : '', time: '', dur: 60, alert: -1,
-  };
-  openSheet(`${sheetHead(isNew ? 'Nueva tarea' : 'Editar tarea', 'Guardar', 'taskForm')}
-    <form id="taskForm" class="form" novalidate>
-      <label class="field"><span>Título</span><input name="title" value="${esc(x.title)}" placeholder="Llamar al dentista" ${isNew ? 'autofocus' : ''}></label>
-      <label class="field"><span>Notas</span><textarea name="notes" rows="2" placeholder="Detalles, enlaces…">${esc(x.notes)}</textarea></label>
-      <div class="field"><span>Categoría</span><div class="chips wrap">${CATEGORIES.map((c) => `<label class="chip" style="--c:${c.color}"><input type="radio" name="cat" value="${c.id}" ${x.cat === c.id ? 'checked' : ''}><i class="dot" style="--c:${c.color}"></i>${c.name}</label>`).join('')}</div></div>
-      <div class="field"><span>Prioridad</span><div class="seg small">${['baja', 'media', 'alta'].map((p) => `<label><input type="radio" name="prio" value="${p}" ${x.prio === p ? 'checked' : ''}><span>${cap(p)}</span></label>`).join('')}</div></div>
-      <div class="grid2">
-        <label class="field"><span>Fecha</span><input type="date" name="date" value="${x.date || ''}"></label>
-        <label class="field"><span>Hora (opcional)</span><input type="time" name="time" value="${x.time || ''}"></label>
-      </div>
-      <div class="grid2">
-        <label class="field"><span>Duración</span><select name="dur">${durOptions(x.dur)}</select></label>
-        <label class="field"><span>Aviso</span><select name="alert">${alertOptions(x.alert)}</select></label>
-      </div>
-      ${calToggle(isNew ? true : (!x.calAt && !!x.date), !!x.calAt)}
-      <p class="error" hidden></p>
-      ${isNew ? '' : `<div class="actions"><button type="button" class="btn danger" data-act="del">${ICON.trash} Eliminar tarea</button></div>`}
-    </form>`, {
-    submit(e) {
-      e.preventDefault();
-      const fd = new FormData(e.target);
-      const title = String(fd.get('title') || '').trim();
-      if (!title) return formError('Escribe un título para la tarea.');
-      const date = String(fd.get('date') || '');
-      const data = {
-        title, notes: String(fd.get('notes') || '').trim(), cat: fd.get('cat') || 'personal', prio: fd.get('prio') || 'media',
-        date, time: date ? String(fd.get('time') || '') : '', dur: +fd.get('dur') || 60, alert: +fd.get('alert'),
-      };
-      const toCal = !!fd.get('addcal') && !!date;
-      let t;
-      if (isNew) { t = { id: uid(), done: false, doneAt: null, createdAt: Date.now(), calAt: null, ...data }; S.tasks.push(t); }
-      else { t = S.tasks.find((y) => y.id === task.id); Object.assign(t, data); }
-      if (toCal) t.calAt = Date.now();
-      save();
-      closeSheet();
-      render();
-      if (toCal) addToCalendar([taskEvent(t)], t.title);
-      else toast(isNew ? 'Tarea añadida' : 'Cambios guardados');
-    },
-    click(e) {
-      const a = e.target.closest('[data-act]');
-      if (a && a.dataset.act === 'del' && confirm('¿Eliminar esta tarea?')) {
-        S.tasks = S.tasks.filter((y) => y.id !== task.id);
-        save(); closeSheet(); render(); toast('Tarea eliminada');
-      }
-    },
-  });
-}
 
 /* ============================================================
    BREAKING
@@ -406,15 +270,6 @@ let lastCombo = null; // último combo generado (lista de ids de freeze)
 
 const lvl = (a, b) => S.matrix[`${a}>${b}`] || 0;
 const fzName = (id) => (S.freezes.find((f) => f.id === id) || {}).name || '?';
-
-function renderBreaking() {
-  const b = S.ui.bTab;
-  let html = `<div class="seg">${[['freezes', 'Freezes'], ['combos', 'Combos'], ['entrenos', 'Entrenos']].map(([k, l]) => `<button data-btab="${k}" class="${b === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
-  if (b === 'combos') html += combosHTML();
-  else if (b === 'entrenos') html += sessionsHTML();
-  else html += freezesHTML();
-  view.innerHTML = html;
-}
 
 /* ---------- tabla de freezes ---------- */
 function freezesHTML() {
@@ -604,7 +459,7 @@ function openComboForm(combo, presetSteps) {
       const data = { name: String(fd.get('name') || '').trim(), steps: [...steps], level: +fd.get('level') || 0, notes: String(fd.get('notes') || '').trim() };
       if (isNew) S.combos.push({ id: uid(), createdAt: Date.now(), ...data });
       else Object.assign(S.combos.find((c) => c.id === combo.id), data);
-      S.ui.bTab = 'combos';
+      S.ui.tab = 'combos';
       save(); closeSheet(); render(); toast(isNew ? 'Combo guardado' : 'Cambios guardados');
     },
     click(e) {
@@ -707,7 +562,7 @@ function openSessionForm(sess) {
       if (isNew) { s = { id: uid(), createdAt: Date.now(), notes: '', done: false, calAt: null, ...data }; S.sessions.push(s); }
       else { s = S.sessions.find((y) => y.id === sess.id); Object.assign(s, data); }
       if (fd.get('addcal')) s.calAt = Date.now();
-      S.ui.bTab = 'entrenos';
+      S.ui.tab = 'entrenos';
       save(); closeSheet(); render();
       if (fd.get('addcal')) addToCalendar([sessionEvent(s)], 'Entreno');
       else toast(isNew ? 'Entreno guardado' : 'Cambios guardados');
@@ -734,13 +589,13 @@ function openSessionForm(sess) {
 /* ============================================================
    AJUSTES
    ============================================================ */
-function renderSettings() {
+function settingsHTML() {
   const t = todayStr();
-  const nCal = S.tasks.filter((x) => !x.done && x.date && x.date >= t).length + S.sessions.filter((s) => !s.done && s.date >= t).length;
-  view.innerHTML = `
+  const nCal = S.sessions.filter((s) => !s.done && s.date >= t).length;
+  return `
     <div class="card"><h3>Calendario de Apple</h3>
-      <p class="muted">Cada tarea o entreno con fecha tiene la opción «Añadir al Calendario de Apple». En el iPhone se abre la ventana del Calendario para confirmarlo.</p>
-      <button class="btn block" data-act="export-all-cal">${ICON.cal} Añadir todo lo pendiente (${nCal})</button>
+      <p class="muted">Cada entreno tiene la opción «Añadir al Calendario de Apple». En el iPhone se abre la ventana del Calendario para confirmarlo.</p>
+      <button class="btn block" data-act="export-all-cal">${ICON.cal} Añadir los próximos entrenos (${nCal})</button>
       <p class="hint" style="margin-top:8px">Si algo ya estaba en el Calendario, puede salir repetido.</p>
     </div>
     <div class="card"><h3>Instalar en el iPhone</h3>
@@ -753,7 +608,7 @@ function renderSettings() {
       <label class="btn block" style="margin-top:8px">Importar copia<input type="file" accept="application/json,.json" id="importFile" class="visually-hidden"></label>
     </div>
     <div class="card"><button class="btn danger block" data-act="reset">Borrar todos los datos</button></div>
-    <p class="hint center">Organizador v1 · ${S.tasks.length} tareas · ${S.combos.length} combos · ${S.sessions.length} entrenos</p>`;
+    <p class="hint center">Breaking v2 · ${S.freezes.length} freezes · ${S.combos.length} combos · ${S.sessions.length} entrenos</p>`;
 }
 async function exportBackup() {
   const { ui, ...data } = S;
@@ -761,7 +616,7 @@ async function exportBackup() {
   const name = `organizador-${todayStr()}.json`;
   const file = new File([json], name, { type: 'application/json' });
   if (isIOS && navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: 'Copia del Organizador' }); return; }
+    try { await navigator.share({ files: [file], title: 'Copia de Breaking' }); return; }
     catch (e) { if (e.name === 'AbortError') return; }
   }
   const url = URL.createObjectURL(file);
@@ -777,7 +632,7 @@ function importBackup(file) {
   reader.onload = () => {
     try {
       const d = JSON.parse(reader.result);
-      if (!Array.isArray(d.tasks) || !Array.isArray(d.freezes)) throw new Error('formato');
+      if (!Array.isArray(d.freezes)) throw new Error('formato');
       if (!confirm('Esto sustituye todos tus datos actuales por los de la copia. ¿Continuar?')) return;
       const base = defaultState();
       S = { ...base, ...d, ui: { ...S.ui } };
@@ -795,16 +650,10 @@ function importBackup(file) {
    EVENTOS DE LA VISTA PRINCIPAL
    ============================================================ */
 view.addEventListener('click', (e) => {
-  const el = e.target.closest('[data-act],[data-filter],[data-cat],[data-btab]');
+  const el = e.target.closest('[data-act]');
   if (!el) return;
-  if (el.dataset.filter) { S.ui.taskFilter = el.dataset.filter; save(); render(); return; }
-  if (el.dataset.cat) { S.ui.cat = el.dataset.cat; save(); render(); return; }
-  if (el.dataset.btab) { S.ui.bTab = el.dataset.btab; save(); render(); return; }
   const id = el.closest('[data-id]') ? el.closest('[data-id]').dataset.id : null;
   switch (el.dataset.act) {
-    case 'new-task': openTaskForm(); break;
-    case 'toggle-task': toggleTask(id); break;
-    case 'edit-task': openTaskForm(S.tasks.find((t) => t.id === id)); break;
     case 'hide-install': S.ui.hideInstall = true; save(); render(); break;
     case 'cell': cycleCell(el.dataset.a, el.dataset.b); break;
     case 'gen': {
@@ -831,20 +680,16 @@ view.addEventListener('click', (e) => {
     }
     case 'export-all-cal': {
       const t = todayStr();
-      const evs = [
-        ...S.tasks.filter((x) => !x.done && x.date && x.date >= t).map(taskEvent),
-        ...S.sessions.filter((s) => !s.done && s.date >= t).map(sessionEvent),
-      ];
-      if (!evs.length) { toast('No hay nada pendiente con fecha'); break; }
-      S.tasks.forEach((x) => { if (!x.done && x.date && x.date >= t) x.calAt = Date.now(); });
+      const evs = S.sessions.filter((s) => !s.done && s.date >= t).map(sessionEvent);
+      if (!evs.length) { toast('No tienes entrenos próximos'); break; }
       S.sessions.forEach((s) => { if (!s.done && s.date >= t) s.calAt = Date.now(); });
       save();
-      addToCalendar(evs, 'organizador');
+      addToCalendar(evs, 'entrenos');
       break;
     }
     case 'backup': exportBackup(); break;
     case 'reset':
-      if (confirm('Se borrarán todas tus tareas, freezes, combos y entrenos de este dispositivo. No se puede deshacer. ¿Seguro?')) {
+      if (confirm('Se borrarán todos tus freezes, combos y entrenos de este dispositivo. No se puede deshacer. ¿Seguro?')) {
         localStorage.removeItem(STORE_KEY);
         S = defaultState();
         lastCombo = null;
@@ -852,22 +697,6 @@ view.addEventListener('click', (e) => {
       }
       break;
   }
-});
-view.addEventListener('submit', (e) => {
-  if (e.target.id !== 'quickAdd') return;
-  e.preventDefault();
-  const inp = $('#quickInput');
-  const { title, date } = parseQuick(inp.value);
-  if (!title) { inp.focus(); toast('Escribe la tarea primero'); return; }
-  const cat = S.ui.cat !== 'all' ? S.ui.cat : 'personal';
-  S.tasks.push({
-    id: uid(), title, notes: '', cat, prio: 'media', date: date || (S.ui.taskFilter === 'hoy' ? todayStr() : ''),
-    time: '', dur: 60, alert: -1, done: false, doneAt: null, createdAt: Date.now(), calAt: null,
-  });
-  save();
-  render();
-  $('#quickInput').focus();
-  toast('Tarea añadida');
 });
 view.addEventListener('change', (e) => {
   if (e.target.id === 'importFile') { importBackup(e.target.files[0]); e.target.value = ''; }
