@@ -234,3 +234,13 @@ ol.steps-list li { margin: 4px 0; }
   background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px;
   font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+
+/* Footwork: idea generada y variantes */
+.idea { background: var(--seg-bg); border-radius: 12px; padding: 12px; margin: 12px 0 10px; }
+.idea .step { background: var(--accent); color: #fff; }
+.idea-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.idea-list li { padding: 5px 0; font-size: 15px; }
+.idea-list li + li { border-top: 0.5px solid var(--line); }
+.idea-list small { display: block; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.icon-del { flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: var(--danger); }
+.icon-del svg { width: 18px; height: 18px; }

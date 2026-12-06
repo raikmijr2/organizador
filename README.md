@@ -2,6 +2,7 @@
 
 App web para el móvil (PWA) para entrenar breaking.
 
+- **Footwork:** tus bases (6 step, CC…) con sus variantes y un generador de ideas para variarlas: contacto, altura, ritmo, dirección, piernas y enlaces.
 - **Freezes:** tabla de transiciones entre freezes con su nivel, una para el lado bueno y otra para el lado malo, y generador de combos.
 - **Combos:** las cadenas que entrenas para tus rondas, con su nivel.
 - **Entrenos:** planifica entrenos con un plan sugerido según tu tabla y apunta cómo fueron.

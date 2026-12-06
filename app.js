@@ -7,6 +7,17 @@
 
 const STORE_KEY = 'organizador.v1';
 const DEFAULT_FREEZES = ['Baby', 'Estirado', 'Hombro', 'Cabeza', 'Chair', 'Codo', 'Pino'];
+const DEFAULT_FOOTWORKS = ['6 step', '4 step', '3 step', '2 step', 'CC', 'Kick out', 'Coffee grinder', 'Sweep'];
+
+// Cambios para sacar variantes de un footwork. {otra} = otra base tuya, {freeze} = uno de tus freezes
+const IDEAS = [
+  { cat: 'Contacto', items: ['Desliza con la rodilla en uno de los pasos', 'Apoya el codo en lugar de la mano', 'Hazlo con una sola mano', 'Pasa un tramo sin manos', 'Apoya el hombro o la cabeza un momento', 'Arrastra el pie en vez de pisar', 'Sustituye un paso por un toque de rodilla'] },
+  { cat: 'Altura', items: ['Hazlo lo más pegado al suelo que puedas', 'Súbelo, casi de pie', 'Cambia de altura a mitad', 'Empieza arriba y termina abajo', 'Levanta la cadera en un paso'] },
+  { cat: 'Ritmo', items: ['Doble tiempo', 'Medio tiempo', 'Para en seco cada dos pasos', 'Acelera y frena', 'Marca los golpes fuertes de la música', 'Un paso lento y el resto rápidos', 'Haz una pausa y sigue como si nada'] },
+  { cat: 'Dirección', items: ['Gira entero mientras lo haces', 'Hazlo al revés', 'Cambia de sentido a mitad', 'Hazlo hacia tu lado malo', 'Desplázate mientras giras', 'Cambia el frente: mira hacia otro lado'] },
+  { cat: 'Piernas', items: ['Una pierna estirada todo el rato', 'Cruza las piernas más de lo normal', 'Mete una patada (kick)', 'Mete un hook o un threading', 'Pasa una pierna por encima de la otra', 'Barre con la pierna (sweep)', 'Juega con los pies: punta y talón'] },
+  { cat: 'Enlace', items: ['Entra desde {freeze}', 'Sal a {freeze}', 'Enlaza con {otra} sin parar', 'Termina con un giro o un power move', 'Sube a toprock al acabar', 'Mézclalo con {otra} a mitad'] },
+];
 
 // Niveles para casillas de la tabla y combos
 const LEVELS = [
@@ -28,8 +39,8 @@ const ALERTS = [
 ];
 const DURATIONS = [15, 30, 45, 60, 90, 120, 150, 180];
 
-const TITLES = { freezes: 'Freezes', combos: 'Combos', entrenos: 'Entrenos', ajustes: 'Ajustes' };
-const ADD_LABELS = { freezes: 'Editar freezes', combos: 'Nuevo combo', entrenos: 'Nuevo entreno' };
+const TITLES = { footwork: 'Footwork', freezes: 'Freezes', combos: 'Combos', entrenos: 'Entrenos', ajustes: 'Ajustes' };
+const ADD_LABELS = { footwork: 'Nueva base', freezes: 'Editar freezes', combos: 'Nuevo combo', entrenos: 'Nuevo entreno' };
 
 const ICON = {
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
@@ -81,6 +92,7 @@ function defaultState() {
   return {
     version: 1,
     freezes: DEFAULT_FREEZES.map((name) => ({ id: uid(), name })),
+    footworks: DEFAULT_FOOTWORKS.map((name) => ({ id: uid(), name, level: 0, variants: [] })),
     matrix: {}, // lado bueno: "desdeId>haciaId" -> 0..3 ; "id>id" = nivel del propio freeze
     matrixBad: {}, // lo mismo para el lado malo
     combos: [],
@@ -244,7 +256,8 @@ function render() {
   if (tab !== 'ajustes' && isIOS && !isStandalone && !S.ui.hideInstall) {
     html += `<div class="banner"><div><b>Instálala en tu iPhone:</b> toca Compartir y luego «Añadir a pantalla de inicio».</div><button data-act="hide-install">Vale</button></div>`;
   }
-  if (tab === 'combos') html += combosHTML();
+  if (tab === 'footwork') html += footworkHTML();
+  else if (tab === 'combos') html += combosHTML();
   else if (tab === 'entrenos') html += sessionsHTML();
   else if (tab === 'freezes') html += freezesHTML();
   else html += settingsHTML();
@@ -259,7 +272,8 @@ document.querySelector('.tabbar').addEventListener('click', (e) => {
   window.scrollTo(0, 0);
 });
 $('#addBtn').addEventListener('click', () => {
-  if (S.ui.tab === 'combos') openComboForm();
+  if (S.ui.tab === 'footwork') openNewFootwork();
+  else if (S.ui.tab === 'combos') openComboForm();
   else if (S.ui.tab === 'entrenos') openSessionForm();
   else openFreezeEditor();
 });
@@ -420,6 +434,133 @@ function openFreezeEditor() {
   });
 }
 
+/* ---------- footwork ---------- */
+let lastIdea = null; // { baseId, parts: [{ cat, text }] }
+const fwById = (id) => S.footworks.find((f) => f.id === id);
+function generateIdea(baseId, n) {
+  const F = S.footworks;
+  if (!F.length) return null;
+  const base = fwById(baseId) || F[Math.floor(Math.random() * F.length)];
+  const others = F.filter((f) => f.id !== base.id).map((f) => f.name);
+  const freezes = S.freezes.map((f) => f.name);
+  const pool = IDEAS.filter((g) => g.cat !== 'Enlace' || freezes.length || others.length);
+  const parts = shuffle(pool).slice(0, n).map((g) => {
+    const ok = g.items.filter((t) => (!t.includes('{otra}') || others.length) && (!t.includes('{freeze}') || freezes.length));
+    const text = ok[Math.floor(Math.random() * ok.length)]
+      .replace('{otra}', () => shuffle(others)[0])
+      .replace('{freeze}', () => shuffle(freezes)[0]);
+    return { cat: g.cat, text };
+  });
+  return { baseId: base.id, parts };
+}
+const ideaText = (idea) => idea.parts.map((p) => p.text).join(' · ');
+function ideaHTML(idea) {
+  const base = fwById(idea.baseId);
+  if (!base) return '';
+  return `<div class="idea"><span class="step">${esc(base.name)}</span>
+    <ul class="idea-list">${idea.parts.map((p) => `<li><small>${p.cat}</small>${esc(p.text)}</li>`).join('')}</ul></div>`;
+}
+function footworkHTML() {
+  const F = S.footworks;
+  const n = S.ui.ideaN || 2;
+  let html = `<div class="card"><h3>Idea para variar</h3>
+    <p class="muted">Coge una base y le mete cambios de contacto, altura, ritmo, dirección, piernas o enlaces.</p>
+    <div class="gen-row">
+      <select id="ideaBase" aria-label="Base">${[`<option value="">Cualquier base</option>`, ...F.map((f) => `<option value="${f.id}" ${S.ui.ideaBase === f.id ? 'selected' : ''}>${esc(f.name)}</option>`)].join('')}</select>
+      <select id="ideaN" aria-label="Número de cambios">${[1, 2, 3].map((k) => `<option value="${k}" ${n === k ? 'selected' : ''}>${k} ${k === 1 ? 'cambio' : 'cambios'}</option>`).join('')}</select>
+    </div>
+    <button class="btn primary block" data-act="idea" style="margin-top:10px">${ICON.shuffle} ${lastIdea ? 'Otra idea' : 'Darme una idea'}</button>
+    ${lastIdea ? `${ideaHTML(lastIdea)}<button class="btn block" data-act="save-idea">Guardar como variante</button>` : ''}
+  </div>`;
+  if (!F.length) {
+    return html + `<div class="empty"><b>Sin bases</b>Añade los footworks básicos que entrenas.<br><button class="btn" data-act="new-fw">Nueva base</button></div>`;
+  }
+  html += `<section class="group"><h3>Tus bases</h3><div class="list">${F.map((f) => {
+    const clean = f.variants.filter((v) => v.level === 3).length;
+    const meta = [`<span>${f.variants.length} ${f.variants.length === 1 ? 'variante' : 'variantes'}</span>`];
+    if (f.variants.length) meta.push(`<span>${clean} limpias</span>`);
+    return `<div class="row" data-id="${f.id}">
+      <div class="row-main" data-act="open-fw"><div class="row-title">${esc(f.name)}</div><div class="row-meta">${meta.join('')}</div></div>
+      <button class="badge s${f.level || 0}" data-act="fw-level" aria-label="Nivel de ${esc(f.name)}">${LEVELS[f.level || 0].name}</button>
+    </div>`;
+  }).join('')}</div></section>
+  <p class="hint">Toca una base para ver y apuntar sus variantes. Toca el nivel para cambiarlo.</p>`;
+  return html;
+}
+function openNewFootwork() {
+  openSheet(`${sheetHead('Nueva base', 'Añadir', 'fwForm')}
+    <form id="fwForm" class="form" novalidate>
+      <label class="field"><span>Nombre</span><input name="name" placeholder="Pretzel, Swipe step…" autofocus></label>
+      <p class="error" hidden></p>
+    </form>`, {
+    submit(e) {
+      e.preventDefault();
+      const name = String(new FormData(e.target).get('name') || '').trim();
+      if (!name) return formError('Escribe el nombre del footwork.');
+      const f = { id: uid(), name, level: 0, variants: [] };
+      S.footworks.push(f);
+      S.ui.tab = 'footwork';
+      save(); render();
+      openFootwork(f.id);
+    },
+  });
+}
+function openFootwork(id) {
+  const f = fwById(id);
+  if (!f) return;
+  const rows = () => (f.variants.length ? f.variants.map((v) => `<div class="row" data-vid="${v.id}">
+      <div class="row-main"><div class="row-title">${esc(v.name)}</div></div>
+      <button type="button" class="badge s${v.level || 0}" data-act="v-level">${LEVELS[v.level || 0].name}</button>
+      <button type="button" class="icon-del" data-act="v-del" aria-label="Borrar variante">${ICON.trash}</button>
+    </div>`).join('') : '<p class="hint" style="padding:12px 14px;margin:0">Todavía no hay variantes. Escribe una o pide una idea.</p>');
+  const redraw = () => { $('#varList', panel).innerHTML = rows(); save(); render(); };
+  const addVariant = () => {
+    const inp = $('#varNew', panel);
+    const name = inp.value.trim();
+    if (!name) { formError('Escribe la variante o pide una idea.'); inp.focus(); return; }
+    f.variants.push({ id: uid(), name, level: 1, createdAt: Date.now() });
+    inp.value = '';
+    redraw();
+    toast('Variante guardada');
+  };
+  openSheet(`<div class="sheet-head"><span></span><h2>${esc(f.name)}</h2><button type="button" class="link strong" data-close>Listo</button></div>
+    <label class="field"><span>Nombre de la base</span><input id="fwName" value="${esc(f.name)}"></label>
+    <div class="field"><span>Variantes</span><div class="list" id="varList">${rows()}</div></div>
+    <div class="quick"><input id="varNew" placeholder="Nueva variante" enterkeyhint="done" aria-label="Nueva variante"><button type="button" data-act="v-add" aria-label="Añadir variante">${ICON.plus}</button></div>
+    <button type="button" class="btn block" data-act="v-idea">${ICON.shuffle} Sugerir una idea para ${esc(f.name)}</button>
+    <p class="error" hidden></p>
+    <div class="actions"><button type="button" class="btn danger" data-act="fw-del">${ICON.trash} Eliminar base</button></div>`, {
+    click(e) {
+      const a = e.target.closest('[data-act]');
+      if (!a) return;
+      const act = a.dataset.act;
+      const vid = a.closest('[data-vid]') ? a.closest('[data-vid]').dataset.vid : null;
+      if (act === 'v-add') addVariant();
+      if (act === 'v-idea') {
+        const idea = generateIdea(f.id, S.ui.ideaN || 2);
+        if (idea) { const inp = $('#varNew', panel); inp.value = ideaText(idea); inp.focus(); }
+      }
+      if (act === 'v-level') { const v = f.variants.find((x) => x.id === vid); if (v) { v.level = ((v.level || 0) + 1) % LEVELS.length; redraw(); } }
+      if (act === 'v-del') { f.variants = f.variants.filter((x) => x.id !== vid); redraw(); }
+      if (act === 'fw-del' && confirm(`¿Eliminar ${f.name} y sus ${f.variants.length} variantes?`)) {
+        S.footworks = S.footworks.filter((x) => x.id !== f.id);
+        if (lastIdea && lastIdea.baseId === f.id) lastIdea = null;
+        if (S.ui.ideaBase === f.id) S.ui.ideaBase = '';
+        save(); closeSheet(); render(); toast('Base eliminada');
+      }
+    },
+    keydown(e) {
+      if (e.key === 'Enter' && e.target.id === 'varNew') { e.preventDefault(); addVariant(); }
+    },
+    input(e) {
+      if (e.target.id === 'fwName') {
+        const name = e.target.value.trim();
+        if (name) { f.name = name; $('.sheet-head h2', panel).textContent = name; save(); render(); }
+      }
+    },
+  });
+}
+
 /* ---------- combos ---------- */
 function combosHTML() {
   if (!S.combos.length) {
@@ -441,7 +582,7 @@ function openComboForm(combo, presetSteps, presetName = '') {
   const drawSteps = () => {
     $('#stepsBox', panel).innerHTML = steps.length
       ? steps.map((s, i) => `<span class="step">${esc(s)}<button type="button" data-act="rm-step" data-i="${i}" aria-label="Quitar ${esc(s)}">×</button></span>`).join('<span class="arrow">→</span>')
-      : '<span class="muted">Toca los freezes de abajo o escribe otro paso.</span>';
+      : '<span class="muted">Toca los freezes o footworks de abajo, o escribe otro paso.</span>';
   };
   const addCustom = () => {
     const inp = $('#customStep', panel);
@@ -454,6 +595,7 @@ function openComboForm(combo, presetSteps, presetName = '') {
       <label class="field"><span>Nombre (opcional)</span><input name="name" value="${esc(combo ? combo.name : presetName)}" placeholder="Salida de ronda"></label>
       <div class="field"><span>Pasos</span><div id="stepsBox" class="steps-box"></div></div>
       <div class="field"><span>Añadir freeze</span><div class="chips wrap">${S.freezes.map((f) => `<button type="button" class="chip" data-act="add-step" data-v="${esc(f.name)}">${esc(f.name)}</button>`).join('')}</div></div>
+      ${S.footworks.length ? `<div class="field"><span>Añadir footwork</span><div class="chips wrap">${S.footworks.map((f) => `<button type="button" class="chip" data-act="add-step" data-v="${esc(f.name)}">${esc(f.name)}</button>`).join('')}</div></div>` : ''}
       <div class="field"><span>Otro paso</span><div class="quick" style="margin:0"><input id="customStep" placeholder="6 step, CC, windmill…" enterkeyhint="done"><button type="button" data-act="add-custom" aria-label="Añadir paso">${ICON.plus}</button></div></div>
       <div class="field"><span>Nivel</span>${levelSeg('level', combo ? combo.level || 0 : 1)}</div>
       <label class="field"><span>Notas</span><textarea name="notes" rows="2" placeholder="Música, en qué parte de la ronda…">${esc(combo ? combo.notes : '')}</textarea></label>
@@ -531,6 +673,10 @@ function suggestPlan() {
     }
   }
   const lines = ['Calentamiento: 10 min'];
+  const vars = [];
+  for (const f of S.footworks) for (const v of f.variants) if (v.level === 1 || v.level === 2) vars.push(`${f.name}: ${v.name}`);
+  if (vars.length) lines.push('Footwork: ' + shuffle(vars).slice(0, 2).join(' | '));
+  else { const idea = generateIdea('', 2); if (idea) lines.push(`Footwork: ${fwById(idea.baseId).name} · ${ideaText(idea)}`); }
   const pickTr = shuffle(tr).slice(0, 4);
   if (pickTr.length) lines.push('Transiciones: ' + pickTr.join(', '));
   if (weak.length) lines.push('Aguantar: ' + shuffle(weak).slice(0, 3).join(', '));
@@ -621,7 +767,7 @@ function settingsHTML() {
       <label class="btn block" style="margin-top:8px">Importar copia<input type="file" accept="application/json,.json" id="importFile" class="visually-hidden"></label>
     </div>
     <div class="card"><button class="btn danger block" data-act="reset">Borrar todos los datos</button></div>
-    <p class="hint center">Breaking v2 · ${S.freezes.length} freezes · ${S.combos.length} combos · ${S.sessions.length} entrenos</p>`;
+    <p class="hint center">Breaking v2 · ${S.footworks.length} footworks · ${S.freezes.length} freezes · ${S.combos.length} combos · ${S.sessions.length} entrenos</p>`;
 }
 async function exportBackup() {
   const { ui, ...data } = S;
@@ -650,7 +796,7 @@ function importBackup(file) {
       const base = defaultState();
       S = { ...base, ...d, ui: { ...S.ui } };
       delete S.exportedAt;
-      lastCombo = null;
+      lastCombo = null; lastIdea = null;
       save(); render(); toast('Copia importada');
     } catch (e) {
       toast('Ese archivo no es una copia válida');
@@ -676,6 +822,24 @@ view.addEventListener('click', (e) => {
       break;
     }
     case 'save-gen': if (lastCombo) openComboForm(null, lastCombo.map(fzName), curSide() === 'bad' ? 'Lado malo' : ''); break;
+    case 'idea': {
+      lastIdea = generateIdea(S.ui.ideaBase, S.ui.ideaN || 2);
+      if (!lastIdea) toast('Añade alguna base primero');
+      render();
+      break;
+    }
+    case 'save-idea': {
+      const f = lastIdea && fwById(lastIdea.baseId);
+      if (f) { f.variants.push({ id: uid(), name: ideaText(lastIdea), level: 1, createdAt: Date.now() }); lastIdea = null; save(); render(); toast(`Guardada en ${f.name}`); }
+      break;
+    }
+    case 'new-fw': openNewFootwork(); break;
+    case 'open-fw': openFootwork(id); break;
+    case 'fw-level': {
+      const f = fwById(id);
+      if (f) { f.level = ((f.level || 0) + 1) % LEVELS.length; save(); render(); }
+      break;
+    }
     case 'side': S.ui.side = el.dataset.v; lastCombo = null; save(); render(); break;
     case 'edit-freezes': openFreezeEditor(); break;
     case 'new-combo': openComboForm(); break;
@@ -703,7 +867,7 @@ view.addEventListener('click', (e) => {
     }
     case 'backup': exportBackup(); break;
     case 'reset':
-      if (confirm('Se borrarán todos tus freezes, combos y entrenos de este dispositivo. No se puede deshacer. ¿Seguro?')) {
+      if (confirm('Se borrarán todos tus footworks, freezes, combos y entrenos de este dispositivo. No se puede deshacer. ¿Seguro?')) {
         localStorage.removeItem(STORE_KEY);
         S = defaultState();
         lastCombo = null;
@@ -715,6 +879,8 @@ view.addEventListener('click', (e) => {
 view.addEventListener('change', (e) => {
   if (e.target.id === 'importFile') { importBackup(e.target.files[0]); e.target.value = ''; }
   if (e.target.id === 'genLen') { S.ui.genLen = +e.target.value; save(); }
+  if (e.target.id === 'ideaBase') { S.ui.ideaBase = e.target.value; save(); }
+  if (e.target.id === 'ideaN') { S.ui.ideaN = +e.target.value; save(); }
 });
 
 /* ---------- arranque ---------- */
